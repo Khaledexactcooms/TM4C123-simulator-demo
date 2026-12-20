@@ -80,7 +80,9 @@
     h1 { margin: 22px 0 0; font-size: clamp(64px, 8.6vw, 140px); color: var(--light); }
     h1 .line { display: block; }
     h1 .go { color: #56d364; }
-    .lead { max-width: 33em; margin: 26px 0 0; font-size: clamp(16px, 1.35vw, 19px); line-height: 1.6; color: #d4d8de; }
+    .byline { margin: 20px 0 0; font: 400 clamp(15px, 1.2vw, 17px)/1.45 var(--body); color: #d4d8de; }
+    .byline strong { font-weight: 600; color: var(--light); }
+    .lead { max-width: 33em; margin: 18px 0 0; font-size: clamp(16px, 1.35vw, 19px); line-height: 1.6; color: #d4d8de; }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 34px; }
     .start { display: inline-flex; align-items: center; gap: 22px; min-height: 60px; padding: 6px 6px 6px 26px; background: var(--light); color: var(--ink); font: 700 15px/1 var(--body); letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none; border-radius: 2px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
     .start .box { display: grid; place-items: center; width: 48px; height: 48px; background: var(--ink); color: var(--light); }
@@ -231,6 +233,7 @@
       <div class="hero-text rise">
         <p class="label">ENCS4110 · EK-TM4C123GXL LaunchPad</p>
         <h1 id="title" class="display"><span class="line">Write it.</span> <span class="line">Wire it.</span> <span class="line go">Run it.</span></h1>
+        <p class="byline">Designed and developed by <strong>Khaled Bani Odeh</strong></p>
         <p class="lead">A simulated TM4C123 LaunchPad for Labs 5–10. Write C or assembly, wire LEDs, switches, an LCD and sensors on a breadboard, and run it here in your browser tab.</p>
         <div class="actions">
           <a class="start" href="index.html">Start Simulator <span class="box" aria-hidden="true"><svg class="arrow"><use href="#arrow"/></svg></span></a>
