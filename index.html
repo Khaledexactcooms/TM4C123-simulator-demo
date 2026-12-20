@@ -745,7 +745,9 @@ code {
 
 .simulation-state {
   display: flex;
-  flex: 0 1 auto;
+  /* A fixed width: the run buttons on its left stay where they are when the status text changes. */
+  flex: none;
+  width: 252px;
   align-items: center;
   gap: 7px;
   min-width: 0;
@@ -936,6 +938,18 @@ body.is-resizing {
   color: var(--accent-text);
 }
 
+/* In a narrow editor pane (a laptop, a course page's frame) the file names need the room more
+   than their icons: Lab 8's main.c, lcd.c and lcd.h all stay in view next to the build state. */
+.editor-panel {
+  container: editor / inline-size;
+}
+
+@container editor (max-width: 460px) {
+  .file-tab .file-icon {
+    display: none;
+  }
+}
+
 /* Build state of the code: "Built", "Not built", "Build failed: …" */
 .build-badge {
   flex: none;
@@ -961,11 +975,14 @@ body.is-resizing {
   border-color: rgba(248, 81, 73, 0.45);
 }
 
-/* Whether the student's work is kept in this browser (draft-store.js). */
+/* Whether the student's work is kept in this browser (draft-store.js). It takes only the room
+   the file tabs leave, so every file name shows first on a laptop or in a course page's frame;
+   its title keeps the whole text. */
 .draft-status {
+  flex: 1 1 0;
   min-width: 0;
-  margin-left: auto;
   overflow: hidden;
+  text-align: right;
   color: var(--text-muted);
   font-size: 11px;
   white-space: nowrap;
@@ -2133,7 +2150,7 @@ button.problem-row:hover .problem-message {
   }
 
   .simulation-state {
-    max-width: 200px;
+    width: 200px;
   }
 
   .editor-footer span:nth-child(2) {
@@ -2176,6 +2193,10 @@ button.problem-row:hover .problem-message {
     flex-wrap: wrap;
     height: auto;
     padding: 10px;
+  }
+
+  .simulation-state {
+    width: auto;
   }
 
   .workspace {
@@ -2251,6 +2272,16 @@ button.problem-row:hover .problem-message {
   cursor: grab;
 }
 
+/* A potentiometer's knob turns when it is dragged. */
+.part [data-knob] {
+  cursor: pointer;
+}
+
+.circuit-canvas.is-turning,
+.circuit-canvas.is-turning * {
+  cursor: grabbing;
+}
+
 .part-hitbox {
   fill: transparent;
 }
@@ -2289,6 +2320,11 @@ button.problem-row:hover .problem-message {
   fill: #c9d1d9;
   font: 600 6px "Inter", "Segoe UI", sans-serif;
   text-anchor: middle;
+  /* A dark edge keeps it readable over a breadboard as well as on the canvas (a knob's percentage in Lab 8). */
+  paint-order: stroke;
+  stroke: #0d1117;
+  stroke-width: 1.6px;
+  stroke-linejoin: round;
 }
 
 .pin-silk {
@@ -2611,6 +2647,18 @@ button.problem-row:hover .problem-message {
 .wire[data-color="black"] .wire-end {
   stroke: #aab6c4;
   stroke-width: 0.7;
+}
+
+/* Hovered: the wire stands out, and both pins it joins are marked. */
+.wire.is-hovered .wire-casing {
+  stroke: #e6edf3;
+  stroke-width: 4.4;
+}
+
+.pin-anchor.is-wire-end {
+  fill: rgba(230, 237, 243, 0.55);
+  stroke: #e6edf3;
+  stroke-width: 1.5;
 }
 
 .wire.is-selected .wire-casing {
@@ -6519,6 +6567,14 @@ function lex(text, file, diagnostics) {
   let space = false;
   const at = (offset) => text[offset] ?? "";
   const error = (message, column) => diagnostics.push({ file, line, column, severity: "error", message, origin: "compiler" });
+  // GCC's column of offset i: a tab reaches the next multiple of 8 (-ftabstop=8).
+  const columnAt = (offset) => {
+    let column = 1;
+    for (let k = lineStart; k < offset; k++) {
+      column = text[k] === "\t" ? column + 8 - ((column - 1) % 8) : column + 1;
+    }
+    return column;
+  };
 
   while (i < text.length) {
     const c = text[i];
@@ -6546,7 +6602,7 @@ function lex(text, file, diagnostics) {
     if (c === "/" && at(i + 1) === "*") {
       const end = text.indexOf("*/", i + 2);
       if (end < 0) {
-        error("unterminated comment", i - lineStart + 1);
+        error("unterminated comment", columnAt(i));
         break;
       }
       for (let k = i; k < end; k++) {
@@ -6567,7 +6623,7 @@ function lex(text, file, diagnostics) {
       continue;
     }
 
-    const column = i - lineStart + 1;
+    const column = columnAt(i);
     const token = { kind: "", text: "", file, line, column, bol, space };
     bol = false;
     space = false;
@@ -7338,6 +7394,23 @@ class Stop extends Error {}
 
 let nextTypeId = 1;
 
+/** A token as GCC names it after "before": 'name' and 'while', numeric and string constants, '}' token. */
+function describeToken(t) {
+  if (t.kind === "ident") {
+    return `'${t.text}'`;
+  }
+  if (t.kind === "number") {
+    return "numeric constant";
+  }
+  if (t.kind === "string") {
+    return "string constant";
+  }
+  if (t.kind === "char") {
+    return `'${t.text.slice(1, -1)}'`;
+  }
+  return `'${t.text}' token`;
+}
+
 /** Normalizes a value to the representation of integer type `t` (Number, or BigInt for 64-bit types). */
 function normalize(v, t) {
   if (t.size === 8) {
@@ -7412,8 +7485,35 @@ class Parser {
   expect(text) {
     if (!this.accept(text)) {
       const t = this.peek();
-      this.fail(t ?? this.tokens[this.tokens.length - 1], t ? `expected '${text}' before '${t.text}' token` : `expected '${text}' at end of input`);
+      if (!t) {
+        this.fail(this.tokens[this.tokens.length - 1], `expected '${text}' at end of input`);
+      }
+      // As GCC does: a missing ';', ')' or ']' is reported just after the token before it, where it goes (often the
+      // end of the line above), unless that token comes from a macro; then at the next token.
+      const before = this.tokens[this.k - 1];
+      const at = [";", ")", "]"].includes(text) && before && !before.expanded
+        ? { ...before, column: before.column + before.text.length }
+        : t;
+      this.fail(at, `expected '${text}' before ${describeToken(t)}`);
     }
+  }
+
+  /**
+   * The ';' that ends a declaration, worded and placed as GCC does when it is missing: at the next token, "expected
+   * ',' or ';'" after an initializer, the longer list in a function without one. A file-scope declaration without
+   * an initializer is like a statement (expect).
+   */
+  expectDeclarationEnd(from, block) {
+    if (this.accept(";")) {
+      return;
+    }
+    const t = this.peek();
+    const initialized = this.tokens.slice(from, this.k).some((token) => token.kind === "punct" && token.text === "=");
+    if (!t || (!block && !initialized)) {
+      this.expect(";");
+      return;
+    }
+    this.fail(t, `expected ${initialized ? "',' or ';'" : "'=', ',', ';', 'asm' or '__attribute__'"} before ${describeToken(t)}`);
   }
 
   // --- Scopes -----------------------------------------------------------------
@@ -7481,6 +7581,7 @@ class Parser {
       return; // a struct, union or enum declaration
     }
     for (;;) {
+      const from = this.k;
       const d = this.declarator();
       const type = d.wrap(specs.type);
       if (!d.name) {
@@ -7497,7 +7598,7 @@ class Parser {
       if (this.accept(",")) {
         continue;
       }
-      this.expect(";");
+      this.expectDeclarationEnd(from, false);
       return;
     }
   }
@@ -8305,6 +8406,7 @@ class Parser {
     }
     const out = [];
     for (;;) {
+      const from = this.k;
       const d = this.declarator();
       if (!d.name) {
         this.fail(d.token, `expected identifier or '(' before '${this.peek()?.text}' token`);
@@ -8355,7 +8457,7 @@ class Parser {
       if (this.accept(",")) {
         continue;
       }
-      this.expect(";");
+      this.expectDeclarationEnd(from, true);
       return out;
     }
   }
@@ -16525,9 +16627,11 @@ const potentiometer = {
     return `
       <g class="part-pot" data-position="${Number.isFinite(position) ? position : 50}">
         <rect x="${0.2 * G}" y="${0.2 * G}" width="${5.6 * G}" height="${4.4 * G}" rx="3" fill="#1f5fa8" stroke="#123a66" stroke-width="0.8" />
-        <circle cx="${3 * G}" cy="${2.2 * G}" r="${1.6 * G}" fill="#e0e3e8" stroke="#9aa1ab" stroke-width="0.8" />
-        <rect x="${2.85 * G}" y="${0.75 * G}" width="${0.3 * G}" height="${1.4 * G}" rx="1" fill="#4a5160"
-              transform="rotate(${angle.toFixed(1)} ${3 * G} ${2.2 * G})" class="pot-pointer" />
+        <g class="pot-knob" data-knob="">
+          <circle cx="${3 * G}" cy="${2.2 * G}" r="${1.6 * G}" fill="#e0e3e8" stroke="#9aa1ab" stroke-width="0.8" />
+          <rect x="${2.85 * G}" y="${0.75 * G}" width="${0.3 * G}" height="${1.4 * G}" rx="1" fill="#4a5160"
+                transform="rotate(${angle.toFixed(1)} ${3 * G} ${2.2 * G})" class="pot-pointer" />
+        </g>
         <text x="${3 * G}" y="${-0.35 * G}" class="part-value">${Number.isFinite(position) ? position : 50}%</text>
         ${terminals}
       </g>`;
@@ -18077,6 +18181,8 @@ const grown = (bounds, margin) => ({ x: bounds.x - margin, y: bounds.y - margin,
  * of adding a bend.
  */
 const WIRE_DRAG_PX = 4;
+/** Screen pixels a press on a knob moves before it turns the knob; less is a click, which selects the part. */
+const KNOB_DRAG_PX = 3;
 const WIRE_HEX = {
   green: "#2e9d4e", blue: "#2f6fd6", red: "#d93a3a", black: "#2a2a2a", orange: "#ea8a1d",
   yellow: "#e2c21f", purple: "#8a4fc9", gray: "#8a929c", white: "#e9edf1",
@@ -18130,6 +18236,7 @@ class Workspace extends EventTarget {
   #marks = null; // { pins, wires, guide } highlighted by showMarks(), or null
   #initialFitDone = false;
   #hotPin = null; // the pin anchor a press or a wire's end at the pointer would take (#pinAt), marked .is-hot
+  #hoverWire = null; // the wire under the pointer, marked .is-hovered with its two end pins (.is-wire-end)
   #pinSpots = null; // [{ node, x, y }]: every pin anchor at its world position, rebuilt with the parts
 
   /**
@@ -18174,6 +18281,7 @@ class Workspace extends EventTarget {
     svg.addEventListener("pointerleave", () => {
       this.#pointer = null;
       this.#markHotPin(null);
+      this.#setHoverWire(null);
       this.#hideTooltip();
     });
     // Fit once the canvas has a real size (it may be 0×0 while the layout
@@ -18935,6 +19043,25 @@ class Workspace extends EventTarget {
       return;
     }
 
+    // A potentiometer's knob turns under the pointer (its body still moves the part): the circuit follows while the
+    // button is held, and the release is one undoable edit. A click without turning selects the part.
+    const knobNode = target.closest?.("[data-knob]");
+    if (event.button === 0 && partNode && knobNode && this.#options.onKnob && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      const box = knobNode.getBoundingClientRect();
+      this.#gesture = {
+        type: "knob",
+        part: findPart(this.diagram, partNode.dataset.part),
+        center: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+        client: { x: event.clientX, y: event.clientY },
+        position: null,
+        pointerId: event.pointerId,
+      };
+      this.#svg.setPointerCapture(event.pointerId);
+      this.#svg.classList.add("is-turning");
+      event.preventDefault();
+      return;
+    }
+
     if (event.button === 0 && partNode) {
       const part = findPart(this.diagram, partNode.dataset.part);
       // During simulation, interactive parts (pushbuttons, board switches) are pressed, not dragged.
@@ -19055,6 +19182,7 @@ class Workspace extends EventTarget {
     }
     if (!gesture || gesture.type === "wire-press") {
       this.#markHotPin(event);
+      this.#setHoverWire(gesture || this.#wireDraft || this.#hotPin ? null : event.target.closest?.(".wire"));
       this.#updateDraft(event, world);
       this.#updateTooltip(event);
       return;
@@ -19074,6 +19202,20 @@ class Workspace extends EventTarget {
         gesture.wiring.moved ||= Math.hypot(event.clientX - client.x, event.clientY - client.y) > WIRE_DRAG_PX;
         this.#updateDraft(event); // the wire end stays under the pointer while the view moves
       }
+    } else if (gesture.type === "knob") {
+      if (gesture.position === null && Math.hypot(event.clientX - gesture.client.x, event.clientY - gesture.client.y) <= KNOB_DRAG_PX) {
+        return;
+      }
+      // Angle from 12 o'clock, clockwise: the knob sweeps -135° (0 %) to +135° (100 %), as the drawing shows it.
+      // Past either end (the gap at the bottom) it stays at that end.
+      const angle = (Math.atan2(event.clientX - gesture.center.x, gesture.center.y - event.clientY) * 180) / Math.PI;
+      const last = gesture.position ?? Number(gesture.part.attrs?.position ?? 50);
+      const position = Math.abs(angle) > 135 ? (last >= 50 ? 100 : 0) : Math.round(Math.min(100, Math.max(0, (angle + 135) / 2.7)));
+      if (position !== gesture.position) {
+        gesture.position = position;
+        this.#options.onKnob(gesture.part, position, false);
+      }
+      this.#showKnobTooltip(event, gesture.part);
     } else if (gesture.type === "drag-part") {
       let left = gesture.origin.left + world.x - gesture.start.x;
       let top = gesture.origin.top + world.y - gesture.start.y;
@@ -19150,6 +19292,14 @@ class Workspace extends EventTarget {
     }
     if (gesture.type === "press") {
       this.#setPressed(gesture.part, gesture.target, false);
+    } else if (gesture.type === "knob") {
+      this.#svg.classList.remove("is-turning");
+      this.#hideTooltip();
+      if (gesture.position === null) {
+        this.select({ kind: "part", id: gesture.part.id });
+      } else {
+        this.#options.onKnob(gesture.part, gesture.position, true);
+      }
     } else if (gesture.type === "drag-part" && gesture.moved) {
       const to = { left: gesture.part.left, top: gesture.part.top };
       Object.assign(gesture.part, gesture.origin); // the command applies the move
@@ -19488,6 +19638,25 @@ class Workspace extends EventTarget {
     this.#setHotPin(event && !this.#gesture ? this.#pinAt(event, { overParts: Boolean(this.#wireDraft) }) : null);
   }
 
+  /** Marks a wire under the pointer and the two pins it joins, so both ends show at once. */
+  #setHoverWire(wire) {
+    if (wire === this.#hoverWire) {
+      return;
+    }
+    for (const node of this.#svg.querySelectorAll(".is-hovered, .is-wire-end")) {
+      node.classList.remove("is-hovered", "is-wire-end");
+    }
+    this.#hoverWire = wire ?? null;
+    if (!wire) {
+      return;
+    }
+    wire.classList.add("is-hovered");
+    for (const endpoint of [wire.dataset.from, wire.dataset.to]) {
+      const { partId, pin } = splitEndpoint(endpoint);
+      this.#svg.querySelector(`.pin-anchor[data-part="${CSS.escape(partId)}"][data-pin="${CSS.escape(pin)}"]`)?.classList.add("is-wire-end");
+    }
+  }
+
   #setHotPin(pin) {
     if (pin !== this.#hotPin) {
       this.#hotPin?.classList.remove("is-hot");
@@ -19580,7 +19749,7 @@ class Workspace extends EventTarget {
   #updateTooltip(event) {
     const pinNode = event.target.closest?.(".pin-anchor") ?? (this.#hotPin?.isConnected ? this.#hotPin : null);
     if (!pinNode) {
-      this.#hideTooltip();
+      this.#showWireTooltip(event);
       return;
     }
     const part = findPart(this.diagram, pinNode.dataset.part);
@@ -19598,7 +19767,12 @@ class Workspace extends EventTarget {
     this.#tooltip.innerHTML = rows.join("");
     this.#tooltip.hidden = false;
     this.#tooltip.dataset.pin = endpoint;
-    // Keep the tooltip inside the canvas: flip left/up near the right/bottom edges.
+    delete this.#tooltip.dataset.wire;
+    this.#placeTooltip(event);
+  }
+
+  /** Puts the tooltip by the pointer, inside the canvas: flipped left/up near the right/bottom edges. */
+  #placeTooltip(event) {
     const host = this.#tooltip.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0, width: Infinity, height: Infinity };
     const { offsetWidth: width, offsetHeight: height } = this.#tooltip;
     let left = event.clientX - host.left + 14;
@@ -19613,7 +19787,61 @@ class Workspace extends EventTarget {
     this.#tooltip.style.top = `${top}px`;
   }
 
+  /** Over a wire (not while one is drawn): the two pins it joins, named as their tooltips name them. */
+  #showWireTooltip(event) {
+    const wire = this.#wireDraft ? null : event.target.closest?.(".wire");
+    if (!wire?.dataset.from) {
+      this.#hideTooltip();
+      return;
+    }
+    const name = (endpoint) => {
+      const { partId, pin } = splitEndpoint(endpoint);
+      const part = findPart(this.diagram, partId);
+      return (part && this.#options.getPinInfo?.(part, pin)?.title) || endpoint;
+    };
+    this.#tooltip.innerHTML = [
+      `<strong>Wire</strong>`,
+      `<span>${escapeHtml(name(wire.dataset.from))}</span>`,
+      `<span>${escapeHtml(name(wire.dataset.to))}</span>`,
+      `<span class="muted">Drag it to reroute; Delete removes it</span>`,
+    ].join("");
+    this.#tooltip.hidden = false;
+    delete this.#tooltip.dataset.pin;
+    this.#tooltip.dataset.wire = wire.dataset.wire;
+    this.#placeTooltip(event);
+  }
+
+  /** While a knob turns: its position and what it sets, in the tooltip's text size, by the pointer. */
+  #showKnobTooltip(event, part) {
+    const info = this.#options.getKnobInfo?.(part);
+    if (!info) {
+      return;
+    }
+    this.#tooltip.innerHTML = [`<strong>${escapeHtml(info.title)}</strong>`, ...info.lines.map((line) => `<span>${escapeHtml(line)}</span>`)].join("");
+    this.#tooltip.hidden = false;
+    delete this.#tooltip.dataset.pin;
+    delete this.#tooltip.dataset.wire;
+    this.#tooltip.dataset.knob = part.id;
+    // Beside the part, not under the pointer: the knob, its percentage and the circuit stay in view.
+    const box = this.#svg.querySelector(`.part[data-part="${CSS.escape(part.id)}"]`)?.getBoundingClientRect();
+    if (!box) {
+      this.#placeTooltip(event);
+      return;
+    }
+    const host = this.#tooltip.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0, width: Infinity, height: Infinity };
+    const { offsetWidth: width, offsetHeight: height } = this.#tooltip;
+    let left = box.right - host.left + 12;
+    if (left + width > host.width - 4) {
+      left = Math.max(4, box.left - host.left - width - 12);
+    }
+    const top = Math.min(Math.max(4, box.top - host.top), Math.max(4, host.height - height - 4));
+    this.#tooltip.style.left = `${left}px`;
+    this.#tooltip.style.top = `${top}px`;
+  }
+
   #hideTooltip() {
+    delete this.#tooltip.dataset.knob;
+    delete this.#tooltip.dataset.wire;
     this.#tooltip.hidden = true;
     delete this.#tooltip.dataset.pin;
   }
@@ -21316,7 +21544,7 @@ function problemRange(text, line, column = null) {
     const indent = row.length - row.trimStart().length;
     return { start: lineStart + indent, end: lineStart + row.trimEnd().length, line: index + 1 };
   }
-  const at = Math.min(Math.max(0, column - 1), row.length);
+  const at = columnIndex(row, column);
   let end = at;
   while (end < row.length && /\w/.test(row[end])) {
     end++;
@@ -21326,6 +21554,25 @@ function problemRange(text, line, column = null) {
   }
   return { start: lineStart + at, end: lineStart + end, line: index + 1 };
 }
+
+/**
+ * Where GCC's column `column` starts in `row`. GCC counts a tab up to the
+ * next multiple of 8 (-ftabstop=8), so in the ENCS4110 files, indented with
+ * tabs, its columns run ahead of the characters; the browser compiler counts
+ * the same way.
+ */
+function columnIndex(row, column) {
+  let display = 1;
+  for (let index = 0; index < row.length; index++) {
+    if (display >= column) {
+      return index;
+    }
+    display = row[index] === "\t" ? display + TAB_STOP - ((display - 1) % TAB_STOP) : display + 1;
+  }
+  return row.length;
+}
+
+const TAB_STOP = 8;
 
 /**
  * The next (direction 1) or previous (-1) navigable problem after the
@@ -21347,7 +21594,7 @@ function nextProblem(problems, currentLine, direction = 1, sourceName = SOURCE_N
   return [...ordered].reverse().find((p) => fromCursor(p) < 0) ?? ordered.at(-1);
 }
 
-return { SOURCE_NAME, groupDiagnostics, isNavigable, describeLocation, summarize, lineMarks, problemRange, nextProblem };
+return { SOURCE_NAME, groupDiagnostics, isNavigable, describeLocation, summarize, lineMarks, problemRange, columnIndex, nextProblem };
 })();
 
 // apps/web/console-log.js
@@ -22954,7 +23201,32 @@ function buildIsCurrent() {
   return state.build !== null && state.build.source === projectKey(currentFiles());
 }
 
+/**
+ * Whether the editor's code differs from the code the live run was started from. It is compared with the run's own
+ * source, not with the last build: a Compile during a run, or a build that failed, does not change what runs.
+ */
+function runChanged() {
+  return simulationLive() && state.session.source !== projectKey(currentFiles());
+}
+
+/**
+ * Run (or Resume). While a program runs or is paused, Run takes the edited code: one click instead of Stop, then
+ * Run. Its label and place stay the same; the editor's status shows that the code changed.
+ */
+function updateRunButton() {
+  const sessionState = state.session.state;
+  const changed = runChanged();
+  const rerun = sessionState === "running" && changed;
+  elements.runButton.disabled = state.busy !== null || (sessionState === "running" && !rerun) || sessionState === "starting" || state.session.reconnecting;
+  elements.runButton.textContent = sessionState === "paused" && !changed ? "▶ Resume" : "▶ Run";
+  elements.runButton.dataset.title ??= elements.runButton.title;
+  elements.runButton.title = changed
+    ? "Run the changed code: compiles it, then stops this run and starts the new one (Ctrl+Enter)"
+    : elements.runButton.dataset.title;
+}
+
 function updateEditorStatus() {
+  updateRunButton();
   const failed = state.problems.source === projectKey(currentFiles()) && state.problems.list.some((p) => p.severity === "error");
   let status = "pending";
   if (state.busy === "compiling") {
@@ -23109,6 +23381,28 @@ const workspace = new Workspace(elements.canvas, elements.tooltip, {
       lines.push(...binding.errors, ...binding.notes);
     }
     return { kind: "part", title: `${part.id} · ${pin?.label ?? pinName}`, lines };
+  },
+  /** What a knob turned on the drawing sets now: its percentage, the wiper voltage, and an LCD's contrast. */
+  getKnobInfo(part) {
+    const pot = state.analog.pots[part.id];
+    const position = pot?.position ?? sliderPosition(part);
+    const lines = [pot?.volts == null ? "Wiper: wire VCC and GND to the board's supply" : `Wiper ${pot.volts.toFixed(2)} V`];
+    for (const id of pot?.lcds ?? []) {
+      const contrast = lcdContrastPercent(id);
+      lines.push(`${id} contrast ${contrast === null ? "full" : `${contrast}%`} (V0)`);
+    }
+    if (pot?.pins?.length) {
+      lines.push(`To ${pot.pins.join(", ")}`);
+    }
+    return { title: `${part.id} knob ${position}%`, lines };
+  },
+  /** A knob turned on the drawing: the same as its slider in the inspector (live while held, stored on release). */
+  onKnob(part, position, released) {
+    if (released) {
+      releasePotentiometer(part.id, position);
+    } else {
+      turnPotentiometer(part.id, position);
+    }
   },
   isInteractive(part, node) {
     if (!simulationLive()) {
@@ -23515,8 +23809,7 @@ function render() {
   const live = simulationLive();
 
   elements.compileButton.disabled = busy;
-  elements.runButton.disabled = busy || sessionState === "running" || sessionState === "starting" || state.session.reconnecting;
-  elements.runButton.textContent = sessionState === "paused" ? "▶ Resume" : "▶ Run";
+  updateRunButton();
   elements.pauseButton.disabled = sessionState !== "running" || state.session.reconnecting;
   elements.resetButton.disabled = !live || state.session.reconnecting;
   elements.stopButton.disabled = !(live || sessionState === "starting");
@@ -24711,7 +25004,8 @@ async function compile() {
 
 /** One run. `lastId` is the number of the newest message received; `inputs` and `unsent`: see sendChange. */
 function newSession(sessionState) {
-  return { id: null, state: sessionState, stream: null, lastId: 0, reconnecting: false, inputs: new Map(), unsent: new Set() };
+  // source: the project key (projectKey) of the build this run was started from.
+  return { id: null, state: sessionState, source: null, stream: null, lastId: 0, reconnecting: false, inputs: new Map(), unsent: new Set() };
 }
 
 function closeStream() {
@@ -24802,6 +25096,7 @@ async function startSession() {
   syncLcds({ restart: true });
   state.busy = "starting";
   const session = newSession("starting");
+  session.source = state.build.source;
   state.session = session;
   render();
   log("Loading the program into the browser engine…", "info", undefined, { category: "run" });
@@ -24844,14 +25139,21 @@ async function startSession() {
 }
 
 async function run() {
-  if (state.session.state === "paused" && buildIsCurrent()) {
+  if (state.session.state === "paused" && !runChanged()) {
     await control("run");
     return;
   }
   if (!buildIsCurrent()) {
+    // A run that goes on keeps going when the edited code does not compile; the Problems tab shows why, and Run
+    // stays available for the corrected code.
     if (!(await compile())) {
       return;
     }
+  }
+  if (simulationLive()) {
+    // Run with edited code during a run (built by this click or by an earlier Compile): this run ends, the new
+    // build starts.
+    await stop();
   }
   await startSession();
 }
@@ -25295,6 +25597,29 @@ function restoreWork() {
   render();
 }
 
+/**
+ * A link to one example, such as `index.html?example=lab8-lcd`, opens it with its files and circuit, as picking it in
+ * the menu does. The student's edits to that example stay; edits to another one are only replaced after confirm().
+ */
+function openLinkedExample() {
+  const id = new URLSearchParams(window.location.search).get("example");
+  if (!id || state.baseline?.exampleId === id) {
+    return;
+  }
+  if (!state.examples.some((example) => example.id === id)) {
+    log(`This link asks for an example named "${id}", which this simulator does not have. Choose one from the Example menu.`, "warning", undefined, { category: "workspace" });
+    return;
+  }
+  if (confirmExampleSwitch(id)) {
+    elements.exampleSelect.value = id;
+    loadExample(id);
+    const example = state.examples.find((e) => e.id === id);
+    const lab = groupByLab(state.examples).find((group) => group.examples.includes(example))?.label;
+    const files = `${fileNames(example.files)} ${example.files.length > 1 ? "are" : "is"} open`;
+    log(`Opened ${lab ?? `"${example.title}"`} from the link: ${example.diagram ? `the circuit is wired and ${files}` : files}. Press ▶ Run.`, "success", undefined, { category: "workspace" });
+  }
+}
+
 /** The edited files of a source draft (see draft-store.js), or null when it has none. */
 function restoredFiles(draft) {
   return draft?.files ?? (draft?.source != null ? [{ name: "main.c", text: draft.source }] : null);
@@ -25347,6 +25672,7 @@ async function initialize() {
     );
     restoreWork();
     log("Workspace ready. Choose an example, then Run (compiles automatically).", "success");
+    openLinkedExample();
   } catch (error) {
     log(`Cannot reach the local orchestrator: ${error.message}. Start it with \`npm start\`.`, "error");
     elements.compileButton.disabled = true;
